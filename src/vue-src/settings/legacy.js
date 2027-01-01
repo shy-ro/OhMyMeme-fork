@@ -2493,6 +2493,7 @@ function extractionSourceChanged() {
   extractionSetSourceStatus('');
   if (renderer) {
     renderer({ source: src, optionsEl, extensionEl, helpers: { refreshStart: extractionUpdateStartButton } });
+    extractionUpdateStartButton();
     return;
   }
   extractionRenderJsonOptions(optionsEl, src);
@@ -2625,7 +2626,11 @@ async function extractionPickQqLocation(kind) {
 function extractionReadSourceOptions(src) {
   const reader = EXTRACTION_SOURCE_READERS[src.id];
   if (reader) {
-    try { return reader(src); } catch (e) { return { error: (e && e.message) || String(e) }; }
+    try {
+      const r = reader(src);
+      if (r && r.error) return { error: r.error };
+      return { value: (r && typeof r === 'object' && !Array.isArray(r)) ? r : {} };
+    } catch (e) { return { error: (e && e.message) || String(e) }; }
   }
   if (src.id === EXTRACTION_QQ_SOURCE) {
     if (!extraction.account) return { error: '请先选择要提取的 QQ 账号。' };
@@ -2765,6 +2770,7 @@ function extractionRenderSnapshot(snapshot) {
   const s = snapshot && typeof snapshot === 'object' ? snapshot : {};
   const rawStatus = s.status;
   const status = ['running', 'completed', 'cancelled', 'error'].includes(rawStatus) ? rawStatus : 'error';
+  extraction.lastStatus = status;
   const running = status === 'running';
   const title = document.getElementById('extraction-progress-title');
   const msg = document.getElementById('extraction-progress-msg');
@@ -2912,6 +2918,8 @@ function openExtractionWizard() {
   const ov = document.getElementById(EXTRACTION_OVERLAY_ID);
   if (!ov || ov.style.display !== 'none') return;
   rememberSettingsFocus();
+  const freshStart = !!extraction.skipResumeOnce;
+  extraction.skipResumeOnce = false;
   extraction.session++;
   extraction.loadRetries = 0;
   extraction.openRetries = 0;
@@ -2923,13 +2931,20 @@ function openExtractionWizard() {
   ov.style.display = 'flex';
   const dlg = document.getElementById('extraction-dialog');
   if (dlg) dlg.focus();
-  extractionLoadSources(extraction.session);
-  extractionResumeJob(extraction.session);
+  if (freshStart) {
+    extractionReturnToSetup();
+  } else {
+    extractionLoadSources(extraction.session);
+    extractionResumeJob(extraction.session);
+  }
 }
 
 function closeExtractionWizard() {
   const ov = document.getElementById(EXTRACTION_OVERLAY_ID);
   if (!ov || ov.style.display === 'none') return;
+  const setup = document.getElementById('extraction-setup');
+  const onSetup = !!(setup && setup.style.display !== 'none');
+  extraction.skipResumeOnce = onSetup || (!!extraction.lastStatus && extraction.lastStatus !== 'running');
   ov.style.display = 'none';
   extraction.session++;
   extraction.resumeSeq++;

@@ -4142,10 +4142,35 @@ class SettingsApi:
 
     # 内置来源和插件共享同一个任务接口，插件只接收自己的参数。
     def _builtin_extractors(self):
+        from . import qq_extra, qq_market
+
         return {
-            "qqnt.favorites": ("电脑版 QQ · 收藏表情", qqnt_extract.iter_favorites),
+            "qqnt.local": ("电脑 QQ 表情包", qq_market.iter_local),
+            "qq.mobile": ("手机 QQ · ADB 收藏和套装", qq_extra.iter_mobile),
+            "qqnt.received": ("电脑版 QQ · 聊天缓存（可选）", qq_extra.iter_received),
             "zip.images": ("本地 ZIP · 直接读取图片", iter_zip),
         }
+
+    def qq_stream_accounts(self):
+        root = self._qq_root()
+        return [
+            a
+            for a in qqnt_extract.get_numeric_subdirectories(root)
+            if (Path(root) / a / "nt_qq/nt_data/Emoji").is_dir()
+        ]
+
+    def scan_qq_market(self, account=""):
+        from .qq_market import scan_packs
+
+        return scan_packs(self._qq_root(), account)
+
+    def pick_qq_manifests(self):
+        result = self._dialog(
+            webview.FileDialog.OPEN,
+            allow_multiple=True,
+            file_types=("QQ 套装清单 (*.jtmp;*.json)",),
+        )
+        return [result] if isinstance(result, str) else list(result or [])
 
     def list_extractors(self):
         sources = [
@@ -4166,6 +4191,11 @@ class SettingsApi:
                 Path(self._cfg.cache_dir).resolve()
             ):
                 return {"ok": False, "error": "请选择图库缓存以外的导出目录"}
+        is_qq = source.startswith("qqnt.") or source == "qq.mobile"
+        if is_qq:
+            opts["mark_names"] = bool(opts.get("preserve_names", True))
+            if not isinstance(source_options.get("remarks", {}), dict):
+                return {"ok": False, "error": "请输入有效的备注映射"}
         builtin = self._builtin_extractors().get(source)
         if builtin:
             extractor = builtin[1]
@@ -4190,14 +4220,23 @@ class SettingsApi:
 
         def batch(paths, names):
             nonlocal changed
-            result = self._webui._do_import(paths, names, defer_manifest=True)
-            changed |= bool(result["ids"])
+            result = self._webui._do_import(
+                paths, names, defer_manifest=True, fill_names=is_qq
+            )
+            changed |= bool(result["ids"] or result.get("renamed"))
             return result
 
         def finish():
             if changed:
                 build_manifest()
                 self._invalidate_cache_refresh()
+                try:
+                    if len(webview.windows) > 0:
+                        webview.windows[0].evaluate_js(
+                            "refreshMemes();refreshTags();refreshCollections();"
+                        )
+                except Exception:
+                    pass
 
         return current_job.start(source, extractor, opts, batch, finish)
 
@@ -6044,6 +6083,7 @@ class WebUI:
         rels=None,
         *,
         defer_manifest=False,
+        fill_names=False,
     ):
         import shutil
 
@@ -6056,6 +6096,7 @@ class WebUI:
         imported_ids = []
         imported_rels = []
         dup_ids = []
+        renamed = 0
         total = len(file_paths)
         done = 0
         stop_import = False
@@ -6102,6 +6143,19 @@ class WebUI:
                         if dup_row:
                             skipped_dup += 1
                             dup_ids.append(dup_row["id"])
+                            previous = dup_row.get("original_name", "")
+                            if (
+                                fill_names
+                                and oname
+                                and (
+                                    not previous
+                                    or previous
+                                    == os.path.splitext(dup_row.get("filename", ""))[0]
+                                )
+                            ):
+                                renamed += db.fill_import_name(
+                                    dup_row["id"], previous, oname
+                                )
                             continue
                         dst = cache_dir / f"{fhash[:16]}{ext}"
                         shutil.copy2(path, dst)
@@ -6146,6 +6200,7 @@ class WebUI:
             build_manifest()
         logger.info(f"导入完成: {imported} 个")
         return {
+            **({"renamed": renamed} if fill_names else {}),
             "ids": imported_ids,
             "imported_rels": imported_rels,
             "rejected": rejected,
