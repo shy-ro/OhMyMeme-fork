@@ -59,7 +59,7 @@ try:
 except ImportError:
     HAS_BOTTLE = False
 
-from . import adb_util, backup, qqnt_extract, tg_stickers, updater
+from . import adb_util, backup, click_paste, qqnt_extract, tg_stickers, updater
 from . import sync as sync_module
 from .clipboard_util import (
     _animated_or_none,
@@ -1555,7 +1555,11 @@ class JsApi:
         except Exception:
             return False
 
-    def copy_meme(self, meme_id):
+    def click_meme(self, meme_id):
+        """按本机点击偏好处理图片。"""
+        return self.copy_meme(meme_id, self._webui._window_state_gen)
+
+    def copy_meme(self, meme_id, click_generation=None):
         # 复制表情到剪贴板；copy_resize_mode: 0不处理 1webp缩放 2转gif
         # 3转gif隐写原图 4仅改后缀为gif
         row = self._db.get_by_id(meme_id)
@@ -1580,13 +1584,29 @@ class JsApi:
         # 模式 4 要求字节完全不变，不参与该兜底
         if avoid_webp and resize_mode != 4:
             path = convert_avoid_webp(path, resize_max)
-        ok = copy_image_to_clipboard(path)
-        if not ok:
+        mode = self._cfg.get("click_action", "paste")
+        status = "copied"
+        if (
+            click_generation is not None
+            and os.name == "nt"
+            and mode in ("paste", "both")
+        ):
+            target = self._webui._paste_target
+            if click_generation != self._webui._window_state_gen:
+                return {"ok": False, "status": "no_input"}
+            status = click_paste.paste_image(self._webui, target, path, mode == "both")
+            if status not in ("paste_requested", "copied_paste", "copied_only"):
+                return {"ok": False, "status": status}
+        elif not copy_image_to_clipboard(path):
             return {"ok": False, "status": "copy_failed"}
         if self._cfg.get("record_recent_use", True):
             self._db.record_use(meme_id)
-        self._webui.schedule_hide()
-        return {"ok": True, "status": "copied"}
+        if (
+            click_generation is None
+            or click_generation == self._webui._window_state_gen
+        ):
+            self._webui.schedule_hide()
+        return {"ok": True, "status": status}
 
     def toggle_favorite(self, meme_id: int) -> bool:
         return self._db.toggle_favorite(meme_id)
@@ -2421,14 +2441,15 @@ class JsApi:
         """手动触发云端清单刷新与缩略图预取（刷新按钮；开关/refreshing 中去重）"""
         return _start_cloud_refresh()
 
-    def cloud_download(self, filename: str) -> dict:
-        """下载云端缺失表情：校验→去重入库→自动复制；标签/分组/收藏异步后补"""
+    def cloud_download(self, filename: str, clicked=False) -> dict:
+        """下载云端缺失表情：校验→去重入库→按设置复制或粘贴；标签/分组/收藏异步后补"""
         import hashlib
 
         if not self._cfg.get("cloud_direct", False):
             return {"ok": False, "status": "disabled"}
         if not self._cfg.get("sync_type", ""):
             return {"ok": False, "status": "no_sync"}
+        generation = self._webui._window_state_gen if clicked else None
         entry = next(
             (it for it in self._cloud_base() if it["filename"] == filename), None
         )
@@ -2501,14 +2522,20 @@ class JsApi:
             threading.Thread(
                 target=self._cloud_backfill, args=(meme_id, entry), daemon=True
             ).start()
-            copied = False
+            status = "imported"
             try:
-                copied = bool(self.copy_meme(meme_id).get("ok"))
+                action = (
+                    self.copy_meme(meme_id, generation)
+                    if clicked
+                    else self.copy_meme(meme_id)
+                )
+                if action.get("ok") or clicked:
+                    status = action.get("status", "copied")
             except Exception as e:
                 logger.warning(f"cloud copy failed: {e}")
             return {
                 "ok": True,
-                "status": "copied" if copied else "imported",
+                "status": status,
                 "id": meme_id,
             }
         finally:
@@ -2772,6 +2799,10 @@ class JsApi:
             "record_recent_use": d.get("record_recent_use", True),
             "show_startup_animation": d.get("show_startup_animation", True),
             "hover_zoom": d.get("hover_zoom", True),
+            "click_action": (
+                d.get("click_action", "paste") if os.name == "nt" else "copy"
+            ),
+            "paste_supported": os.name == "nt",
             "copy_avoid_webp": d.get("copy_avoid_webp", False),
             "disable_auto_hide": d.get("disable_auto_hide", False),
             "window_resize_enabled": d.get("window_resize_enabled", False),
@@ -2819,6 +2850,12 @@ class JsApi:
                 set_auto_start(settings["auto_start"])
             prev_cloud = bool(self._cfg.get("cloud_direct", False))
             prev_sync_type = self._cfg.get("sync_type", "")
+            if os.name == "nt" and settings.get("click_action") in (
+                "paste",
+                "copy",
+                "both",
+            ):
+                self._cfg.set("click_action", settings["click_action"])
             self._cfg.update_from_dict(settings)
             self._cfg.save()
             if "cloud_direct" in settings or "sync_type" in settings:
@@ -2848,6 +2885,8 @@ class JsApi:
             "hotkey": hotkey,
             "hotkey_show_at_mouse": self._cfg.get("hotkey_show_at_mouse", False),
             "auto_play_gif": self._cfg.get("auto_play_gif", True),
+            "click_action": "paste" if os.name == "nt" else "copy",
+            "paste_supported": os.name == "nt",
             "copy_resize_mode": self._cfg.get("copy_resize_mode", 4),
             "auto_start": False,
             "silent_start": False,
@@ -3654,6 +3693,10 @@ class SettingsApi:
             "tg_tdata_path": d.get("tg_tdata_path", ""),
             "hover_to_play": d.get("hover_to_play", False),
             "hover_zoom": d.get("hover_zoom", True),
+            "click_action": (
+                d.get("click_action", "paste") if os.name == "nt" else "copy"
+            ),
+            "paste_supported": os.name == "nt",
             "copy_avoid_webp": d.get("copy_avoid_webp", False),
             "disable_auto_hide": d.get("disable_auto_hide", False),
             "import_no_limit": d.get("import_no_limit", False),
@@ -3740,6 +3783,12 @@ class SettingsApi:
                 set_auto_start(settings["auto_start"])
             prev_cloud = bool(self._cfg.get("cloud_direct", False))
             prev_sync_type = self._cfg.get("sync_type", "")
+            if os.name == "nt" and settings.get("click_action") in (
+                "paste",
+                "copy",
+                "both",
+            ):
+                self._cfg.set("click_action", settings["click_action"])
             self._cfg.update_from_dict(settings)
             self._cfg.save()
             # 云端直接使用开关/云后端变更：重置云态与缓存，开启时立即重拉
@@ -3829,6 +3878,8 @@ class SettingsApi:
             "tg_tdata_path": self._cfg.get("tg_tdata_path", ""),
             "hover_to_play": self._cfg.get("hover_to_play", False),
             "hover_zoom": True,
+            "click_action": "paste" if os.name == "nt" else "copy",
+            "paste_supported": os.name == "nt",
             "copy_avoid_webp": self._cfg.get("copy_avoid_webp", False),
             "disable_auto_hide": False,
             "import_no_limit": False,
@@ -5251,6 +5302,7 @@ class WebUI:
         # 可见状态代次：每次 show/hide/最小化都自增，用于判断热键定位期间
         # 是否发生过更新的一次显示/隐藏请求。
         self._window_state_gen = 0
+        self._paste_target = None
         self._last_toggle_ms = 0
         self._last_tray_toggle_ms = 0
         self._window_state_lock = threading.Lock()
@@ -5457,6 +5509,7 @@ class WebUI:
             self._visible = True
             self._window_state_gen += 1
             self._pending_hide = False
+            self._paste_target = click_paste.capture_target()
             self._show_on_gui()
             win = self._window
         self._focus_search_async(win)
@@ -5753,6 +5806,7 @@ class WebUI:
             self._visible = True
             self._window_state_gen += 1
             self._pending_hide = False
+            self._paste_target = click_paste.capture_target()
             self._show_on_gui()
             win = self._window
         # 聚焦搜索框放到锁外：evaluate_js 可能阻塞，不能占着窗口状态锁

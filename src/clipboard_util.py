@@ -474,16 +474,16 @@ def copy_image_to_clipboard(image_path: str) -> bool:
     return False
 
 
-def _copy_image_windows(image_path: str, ext: str) -> bool:
+def _copy_image_windows(image_path: str, ext: str, clip=None) -> bool:
     """Windows: 使用 ctypes 调用原生 Win32 API（零外部依赖）"""
     # GIF：优先尝试保留动画的专用路径
     if ext == ".gif":
-        if _copy_gif_windows(image_path):
+        if _copy_gif_windows(image_path, clip):
             return True
 
     # WebP：直接传送原文件（QQ/微信原生支持 WebP，无需转 GIF）
     if ext == ".webp":
-        if _copy_webp_windows(image_path):
+        if _copy_webp_windows(image_path, clip):
             return True
 
     # PNG 带透明：走专用路径保留 alpha（QQ/微信经 CF_HDROP 读 PNG 原文件）
@@ -493,7 +493,7 @@ def _copy_image_windows(image_path: str, ext: str) -> bool:
             if img.mode in ("RGBA", "LA") or (
                 img.mode == "P" and "transparency" in img.info
             ):
-                if _copy_png_windows(image_path):
+                if _copy_png_windows(image_path, clip):
                     return True
         except Exception:
             pass
@@ -505,10 +505,13 @@ def _copy_image_windows(image_path: str, ext: str) -> bool:
             img.convert("RGB").save(output, format="BMP")
             dib_data = output.getvalue()[14:]
             output.close()
-            if _set_clipboard_dib(dib_data):
+            if _set_clipboard_dib(dib_data, clip):
                 return True
         except Exception as e:
             logger.warning(f"_copy_image_windows PIL: {e}")
+
+    if clip:
+        return False
 
     # PowerShell 回退
     try:
@@ -534,7 +537,7 @@ def _copy_image_windows(image_path: str, ext: str) -> bool:
     return False
 
 
-def _set_clipboard_dib(dib_data: bytes) -> bool:
+def _set_clipboard_dib(dib_data: bytes, clip=None) -> bool:
     """使用 ctypes 将 DIB 数据设置到剪贴板（CF_DIB）"""
     try:
         import ctypes
@@ -570,13 +573,16 @@ def _set_clipboard_dib(dib_data: bytes) -> bool:
         ctypes.memmove(p_mem, dib_data, size)
         kernel32.GlobalUnlock(h_mem)
 
-        if not user32.OpenClipboard(None):
+        if not (clip.open() if clip else user32.OpenClipboard(None)):
             kernel32.GlobalFree(h_mem)
             return False
 
         user32.EmptyClipboard()
         result = user32.SetClipboardData(CF_DIB, h_mem)
-        user32.CloseClipboard()
+        if clip:
+            clip.close()
+        else:
+            user32.CloseClipboard()
 
         if not result:
             kernel32.GlobalFree(h_mem)
@@ -587,7 +593,7 @@ def _set_clipboard_dib(dib_data: bytes) -> bool:
         return False
 
 
-def _copy_gif_windows(gif_path: str) -> bool:
+def _copy_gif_windows(gif_path: str, clip=None) -> bool:
     """复制 GIF 到剪贴板，供 QQ/微信等应用粘贴动图"""
     try:
         import ctypes
@@ -686,7 +692,7 @@ def _copy_gif_windows(gif_path: str) -> bool:
         kernel32.GlobalUnlock(h_hdrop)
 
         # ── 打开剪贴板，设置所有格式 ──
-        if not user32.OpenClipboard(None):
+        if not (clip.open() if clip else user32.OpenClipboard(None)):
             kernel32.GlobalFree(h_gif)
             kernel32.GlobalFree(h_hdrop)
             if h_dib:
@@ -715,13 +721,19 @@ def _copy_gif_windows(gif_path: str) -> bool:
             else:
                 kernel32.GlobalFree(h_dib)
 
-        user32.CloseClipboard()
+        if clip:
+            clip.close()
+        else:
+            user32.CloseClipboard()
 
         if not ok:
             raise OSError("SetClipboardData failed for all formats")
         return True
     except Exception as e:
         logger.warning(f"_copy_gif_windows ctypes: {e}")
+
+    if clip:
+        return False
 
     # 方案2: PowerShell 回退
     try:
@@ -746,7 +758,7 @@ def _copy_gif_windows(gif_path: str) -> bool:
     return False
 
 
-def _copy_webp_windows(webp_path: str) -> bool:
+def _copy_webp_windows(webp_path: str, clip=None) -> bool:
     """复制 WebP 到剪贴板，直接传送原文件（QQ/微信原生支持 WebP）"""
     try:
         import ctypes
@@ -841,7 +853,7 @@ def _copy_webp_windows(webp_path: str) -> bool:
         kernel32.GlobalUnlock(h_hdrop)
 
         # 打开剪贴板，设置所有格式
-        if not user32.OpenClipboard(None):
+        if not (clip.open() if clip else user32.OpenClipboard(None)):
             kernel32.GlobalFree(h_webp)
             kernel32.GlobalFree(h_hdrop)
             if h_dib:
@@ -867,13 +879,19 @@ def _copy_webp_windows(webp_path: str) -> bool:
             else:
                 kernel32.GlobalFree(h_dib)
 
-        user32.CloseClipboard()
+        if clip:
+            clip.close()
+        else:
+            user32.CloseClipboard()
 
         if not ok:
             raise OSError("SetClipboardData failed for all formats")
         return True
     except Exception as e:
         logger.warning(f"_copy_webp_windows ctypes: {e}")
+
+    if clip:
+        return False
 
     # 方案2: PowerShell 回退
     try:
@@ -898,7 +916,7 @@ def _copy_webp_windows(webp_path: str) -> bool:
     return False
 
 
-def _copy_png_windows(png_path: str) -> bool:
+def _copy_png_windows(png_path: str, clip=None) -> bool:
     """复制 PNG 到剪贴板，保留透明（CF_HDROP + 自定义 PNG 格式 + CF_DIB 回退）"""
     try:
         import ctypes
@@ -993,7 +1011,7 @@ def _copy_png_windows(png_path: str) -> bool:
         kernel32.GlobalUnlock(h_hdrop)
 
         # 打开剪贴板，设置所有格式
-        if not user32.OpenClipboard(None):
+        if not (clip.open() if clip else user32.OpenClipboard(None)):
             kernel32.GlobalFree(h_png)
             kernel32.GlobalFree(h_hdrop)
             if h_dib:
@@ -1022,13 +1040,19 @@ def _copy_png_windows(png_path: str) -> bool:
             else:
                 kernel32.GlobalFree(h_dib)
 
-        user32.CloseClipboard()
+        if clip:
+            clip.close()
+        else:
+            user32.CloseClipboard()
 
         if not ok:
             raise OSError("SetClipboardData failed for all formats")
         return True
     except Exception as e:
         logger.warning(f"_copy_png_windows ctypes: {e}")
+
+    if clip:
+        return False
 
     # 方案2: PowerShell 回退
     try:

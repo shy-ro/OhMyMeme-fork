@@ -72,6 +72,8 @@ ruff check src/   # lint（select F, E, W, I）
 
 ## 测试
 
+Windows 点击粘贴依赖 pywebview 的 pythonnet 和系统 UI Automation。手测时从支持粘贴图片的输入框用快捷键唤出，分别验证三种点击方式、原剪贴板恢复、焦点切换和只读框保护。
+
 ```bash
 python -m pytest tests/ -v
 ```

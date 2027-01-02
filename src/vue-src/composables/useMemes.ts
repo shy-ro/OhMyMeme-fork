@@ -159,9 +159,9 @@ export function useMemes() {
       await search()
     }
   }
-  async function copyMeme(id: number): Promise<boolean> {
-    const result = await api('copy_meme', id)
-    return !!result?.ok
+  async function copyMeme(id: number): Promise<string> {
+    const result = await api(window.pywebview?.api?.click_meme ? 'click_meme' : 'copy_meme', id)
+    return result?.status || 'copy_failed'
   }
   async function reorderMemes(orderedIds: number[]): Promise<boolean> {
     const collectionId = state.activeCollection && state.activeCollection > 0 ? state.activeCollection : null

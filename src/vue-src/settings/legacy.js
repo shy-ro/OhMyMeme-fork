@@ -609,6 +609,7 @@ async function getSettings() {
   if (to) to.checked = s.try_original_image === true;  // DeepSeek V4 Flash
   const cm = document.getElementById('s-copy-mode');
   if (cm) cm.value = String(s.copy_resize_mode ?? 4);
+  loadClickAction(s);
   const caw = document.getElementById('s-copy-avoid-webp');
   if (caw) caw.checked = s.copy_avoid_webp === true;
   const dah = document.getElementById('s-disable-auto-hide');
@@ -849,7 +850,7 @@ async function onSyncTypeChange() {
   if (!cd) return;
   const on = await showConfirm(
     '云端直接使用',
-    '检测到刚配置云端同步。是否开启「云端直接使用」？开启后启动时会显示云端缺失的表情（带云角标），点击即可下载并自动复制使用。',
+    '检测到刚配置云端同步。是否开启「云端直接使用」？开启后启动时会显示云端缺失的表情（带云角标），点击即可下载并按本机设置复制或粘贴。',
     '开启',
     '关闭'
   );
@@ -990,6 +991,7 @@ async function saveSettings() {
     import_no_limit,
     window_resize_enabled,
     try_original_image: try_original,  // DeepSeek V4 Flash
+    click_action: document.getElementById('s-click-action')?.value,
     copy_resize_mode: copy_mode,
     copy_avoid_webp,
     auto_start, silent_start, show_uncategorized, record_recent_use,
@@ -1090,6 +1092,7 @@ async function resetSettingsNow() {
     if (to) to.checked = false;
     const cm = document.getElementById('s-copy-mode');
     if (cm) cm.value = String(s.copy_resize_mode ?? 4);
+    loadClickAction(s);
     const caw2 = document.getElementById('s-copy-avoid-webp');
     if (caw2) caw2.checked = s.copy_avoid_webp === true;
     const dah2 = document.getElementById('s-disable-auto-hide');
@@ -2653,6 +2656,13 @@ async function dangerExec() {
 
 /* Init */
 let initRetries = 0;
+function loadClickAction(s) {
+  const group = document.getElementById('click-action-group');
+  const action = document.getElementById('s-click-action');
+  if (group) group.hidden = !s.paste_supported;
+  if (action) action.value = s.click_action || 'paste';
+}
+
 async function initSettings() {
   const s = await getSettings();
   if (s) {

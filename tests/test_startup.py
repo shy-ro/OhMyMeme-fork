@@ -1766,3 +1766,96 @@ def test_theme_legacy_route(tmp_path, monkeypatch):
     assert 'data-theme="light"' in html
     assert "fallback" in html
     assert webui.bottle.response.content_type == "text/html; charset=utf-8"
+
+
+# 只有原输入框仍在前台且剪贴板未变时才允许发送快捷键。
+def test_click_paste_target_and_clipboard_guards(monkeypatch):
+    from src import click_paste as paste
+
+    target = (11, 12, 13)
+    events = []
+    ui = SimpleNamespace(
+        _window=SimpleNamespace(
+            native=SimpleNamespace(Handle=SimpleNamespace(ToInt64=lambda: 42))
+        )
+    )
+
+    class Clip:
+        user = None
+        unchanged = True
+
+        def __init__(self, owner, temporary):
+            self.temporary = temporary
+
+        def current(self):
+            return self.unchanged
+
+        def restore(self):
+            if self.temporary:
+                events.append("restore")
+            return True
+
+    def write(path, ext, clip):
+        events.append("copy")
+        return True
+
+    monkeypatch.setattr(paste, "_Clipboard", Clip)
+    monkeypatch.setattr(paste, "_copy_image_windows", write)
+    monkeypatch.setattr(paste, "_send_paste", lambda user: not events.append("paste"))
+    monkeypatch.setattr(paste, "time", SimpleNamespace(sleep=lambda _: None))
+    monkeypatch.setattr(paste, "_activate", lambda *args: False)
+    assert paste.paste_image(ui, target, "x.gif", False) == "no_input"
+    assert events == []
+    assert paste.paste_image(ui, target, "x.gif", True) == "copied_only"
+    assert events == ["copy"]
+    events.clear()
+    monkeypatch.setattr(paste, "_activate", lambda *args: True)
+    monkeypatch.setattr(paste, "capture_target", lambda: target)
+    assert paste.paste_image(ui, target, "x.gif", False) == "paste_requested"
+    assert events == ["copy", "paste", "restore"]
+    events.clear()
+    assert paste.paste_image(ui, target, "x.gif", True) == "copied_paste"
+    assert events == ["copy", "paste"]
+    events.clear()
+    Clip.unchanged = False
+    assert paste.paste_image(ui, target, "x.gif", False) == "no_input"
+    assert events == ["copy", "restore"]
+    events.clear()
+    Clip.unchanged = True
+    targets = iter([target, (11, 99, 13)])
+    monkeypatch.setattr(paste, "capture_target", lambda: next(targets))
+    assert paste.paste_image(ui, target, "x.gif", False) == "no_input"
+    assert events == ["copy", "restore"]
+
+
+# 互联配置不能更改本机粘贴行为；显式复制不触发粘贴。
+def test_click_action_preferences(tmp_path, monkeypatch):
+    from src import webui
+
+    cfg = Config(tmp_path / "prefs.json")
+    assert cfg.get("click_action") == "paste"
+    cfg.update_from_dict({"click_action": "both"})
+    assert cfg.get("click_action") == "paste"
+    ui = _fake_webui(True)
+    api = webui.JsApi(ui)
+    api._cfg = cfg
+    api._db = _FakeMemeDB()
+    cfg.set("copy_resize_mode", 0)
+    monkeypatch.setattr(api, "_find_meme_file", lambda f: f)
+    monkeypatch.setattr(ui, "schedule_hide", lambda: True)
+    monkeypatch.setattr(webui, "copy_image_to_clipboard", lambda path: True)
+    monkeypatch.setattr(
+        webui.click_paste,
+        "paste_image",
+        lambda ui, target, path, keep: "copied_paste" if keep else "paste_requested",
+    )
+    assert api.copy_meme(1)["status"] == "copied"
+    assert api.click_meme(1)["status"] == (
+        "paste_requested" if os.name == "nt" else "copied"
+    )
+    cfg.set("click_action", "both")
+    assert api.click_meme(1)["status"] == (
+        "copied_paste" if os.name == "nt" else "copied"
+    )
+    cfg.set("click_action", "copy")
+    assert api.click_meme(1)["status"] == "copied"

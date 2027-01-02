@@ -364,6 +364,17 @@ async function onDropToFolder(memeId: number, folderId: number) {
   }
 }
 
+function clickFeedback(name: string, status: string) {
+  const labels: Record<string, string> = {
+    copied: `${name} 已复制`, imported: `${name} 已下载`,
+    paste_requested: '已请求粘贴', copied_paste: '已复制并请求粘贴',
+    copied_only: '已复制，未能粘贴', no_input: '未能粘贴，请先聚焦可编辑的输入框再用快捷键唤出面板',
+    paste_busy: '正在粘贴，请稍候', clipboard_busy: '无法安全使用剪贴板，请稍后重试或选择只复制',
+    restore_failed: '未能恢复原剪贴板内容',
+  }
+  showToast(labels[status] || '复制失败')
+}
+
 async function handleCopy(meme: Meme, e?: Event) {
   // 云卡点击不冒泡给 drag-select（防止多选模式把云行计入 selectedIds）
   if (meme.cloud) e?.stopPropagation()
@@ -371,9 +382,7 @@ async function handleCopy(meme: Meme, e?: Event) {
   // 整理/多选模式：不复制（勾选由 drag-select 处理）
   if (sortEnabled.value || selectMode.value) return
   if (meme.cloud) { await cloudDownload(meme); return }
-  const ok = await copyMeme(meme.id)
-  if (ok) showToast(`${meme.name} 已复制`)
-  else showToast('复制失败')
+  clickFeedback(meme.name, await copyMeme(meme.id))
 }
 
 // 云端直接使用：下载中防连点（按文件名）
@@ -394,15 +403,16 @@ const CLOUD_ERR_TEXT: Record<string, string> = {
   no_sync: '未配置云端同步',
 }
 
-// 云端直接使用：点击云卡 → 下载校验入库 → 遮罩退场动画 → 自动复制 → 刷新三件套
+// 云端直接使用：点击云卡 → 下载校验入库 → 按设置复制或粘贴 → 遮罩退场动画 → 刷新三件套
 async function cloudDownload(meme: Meme) {
   const fname = meme.filename
   if (cloudBusy.value[fname]) return
   cloudBusy.value[fname] = true
   try {
-    const r = await window.pywebview?.api?.cloud_download(fname)
+    const bridge = window.pywebview?.api
+    const r = bridge?.click_meme ? await bridge.cloud_download(fname, true) : await bridge?.cloud_download(fname)
     if (r && r.ok) {
-      showToast(r.status === 'copied' ? `${meme.name} 已复制` : `${meme.name} 已下载`)
+      clickFeedback(meme.name, r.status)
       await refreshTags()
       await refreshCollections()
       cloudWipe.value[fname] = true

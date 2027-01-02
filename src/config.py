@@ -30,7 +30,7 @@ _FIXED_CLOUD_TOGGLES = {
 }
 
 # 仅通过本机专用入口修改，不参与批量设置和设备互传。
-_LOCAL_ONLY_KEYS = {"grid_zoom"}
+_LOCAL_ONLY_KEYS = {"grid_zoom", "click_action"}
 _BULK_EXCLUDED_KEYS = _FIXED_CLOUD_TOGGLES.keys() | _LOCAL_ONLY_KEYS
 
 # ~~~ 加密字段列表 ~~~（写入前自动加密，读取时自动解密）
@@ -160,6 +160,7 @@ class Config:
         "webdav_allow_insecure": False,  # 忽略 WebDAV 自签名/不受信任证书
         # 复制设置
         # 0不处理；1webp缩放；2转gif；3转gif隐写原图；4仅改后缀为gif
+        "click_action": "paste",
         "copy_resize_mode": 4,
         "copy_resize_max": 200,  # 缩放后最长边像素
         "copy_avoid_webp": False,  # 复制时避免 WebP（动图转 GIF，静态转 JPG）

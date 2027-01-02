@@ -54,6 +54,7 @@ src/              # 主代码
   lan.py          # 局域网互联 (UDP 发现 + TCP 握手 + AES-GCM 会话)
   tray.py         # TrayManager (pystray, 惰性导入)
   hotkey.py       # GlobalHotkey (三级降级: keyboard→pynput→轮询)
+  click_paste.py # Windows 点击粘贴：记录唤出前窗口、控件和进程，UIA 排除只读和密码框；仅临时模式备份剪贴板，所有者和序号未变才恢复。click_action 为本机设置，显式 copy_meme 仍只复制
   clipboard_util.py # 剪贴板操作 (Win32 ctypes / macOS AppleScript+PyObjC / Linux xclip)
   gif_stego.py     # GIF 增量隐写（实验性：粘贴表情大小 + 无损还原原图）
   native_drag.py   # Windows 原生文件拖拽 (WinForms DoDragDrop + CF_HDROP, 惰性加载 pythonnet)
